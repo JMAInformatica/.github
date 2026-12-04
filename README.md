@@ -187,11 +187,28 @@ Se `test-command` vier preenchido, o workflow constrói `linux/amd64`, carrega a
 | `image` | não | `ghcr.io/<owner>/<repo>` em minúsculas | Precisa ser `ghcr.io/<owner>/<nome>`. |
 | `target` | não | vazio | Estágio do Dockerfile. |
 | `build-args` | não | vazio | Linhas `KEY=VALUE`. Sem segredo. |
+| `nuget-auth` | não | `false` | `true` expõe o segredo BuildKit `nuget_token` (o `GITHUB_TOKEN` do chamador) para restaurar pacotes privados do GitHub Packages. Nunca vira build-arg. |
 | `platforms` | não | `linux/amd64` | Lista separada por vírgula. |
 | `test-command` | não | vazio | Bash executado antes do push. `$IMAGE` aponta para a imagem local. |
 | `version` | não | vazio | Versão já calculada, sem `v`. Obrigatória na matriz, junto com `channel`. |
 | `channel` | não | vazio | `daily` ou `final` quando `version` vem de fora. |
 | `bump` | não | vazio | Encaminhado ao cálculo interno quando `version` está vazio. |
+
+### Pacotes NuGet privados (`nuget-auth`)
+
+Com `nuget-auth: true`, os dois builds recebem o segredo `nuget_token` e o passo `test-command` recebe `NUGET_GITHUB_TOKEN` no ambiente. O token é o `github.token` do chamador, com as permissões do job (`packages: write` inclui leitura). Pacote de outro repositório exige que o pacote conceda acesso de leitura a este repositório. Ausente, nada muda.
+
+No Dockerfile o token só existe dentro do `RUN`. Nunca use `ARG`, `ENV` nem `nuget.config` com valor literal. Todo passo que restaura precisa do mesmo `--mount`, ou use `--no-restore` depois do restore autenticado:
+
+```dockerfile
+RUN --mount=type=secret,id=nuget_token,required=true \
+    NUGET_GITHUB_TOKEN="$(cat /run/secrets/nuget_token)" dotnet restore
+RUN dotnet publish --no-restore -c Release -o /app
+```
+
+O `nuget.config` referencia `%NUGET_GITHUB_TOKEN%` como senha da fonte `https://nuget.pkg.github.com/<owner>/index.json`.
+
+No `test-command`, não imprima `NUGET_GITHUB_TOKEN` (nem `env`/`set -x`): o mascaramento do Actions só cobre o valor literal.
 
 ### Outputs
 

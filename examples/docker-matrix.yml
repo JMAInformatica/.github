@@ -51,3 +51,4 @@ jobs:
       dockerfile: ${{ matrix.dockerfile }}
       context: ${{ matrix.context }}
       target: ${{ matrix.target }}
+      # nuget-auth: true  # segredo BuildKit nuget_token para pacotes privados

@@ -27,6 +27,11 @@ on:
         type: string
         required: false
         default: ""
+      nuget-auth:
+        description: Expõe ao build o segredo BuildKit nuget_token (GITHUB_TOKEN do chamador) para restaurar pacotes do GitHub Packages com RUN --mount=type=secret,id=nuget_token. Nunca vira build-arg.
+        type: boolean
+        required: false
+        default: false
       platforms:
         description: Plataformas do buildx, separadas por vírgula.
         type: string
@@ -201,6 +206,7 @@ jobs:
           file: ${{ inputs.dockerfile }}
           target: ${{ inputs.target }}
           build-args: ${{ inputs.build-args }}
+          secrets: ${{ inputs.nuget-auth && format('nuget_token={0}', github.token) || '' }}
           platforms: linux/amd64
           load: true
           push: false
@@ -217,6 +223,7 @@ jobs:
           VERSION: ${{ steps.prep.outputs.version }}
           CHANNEL: ${{ steps.prep.outputs.channel }}
           TEST_COMMAND: ${{ inputs.test-command }}
+          NUGET_GITHUB_TOKEN: ${{ inputs.nuget-auth && github.token || '' }}
         run: |
           set -euo pipefail
           bash -euo pipefail -c "$TEST_COMMAND"
@@ -248,6 +255,7 @@ jobs:
           file: ${{ inputs.dockerfile }}
           target: ${{ inputs.target }}
           build-args: ${{ inputs.build-args }}
+          secrets: ${{ inputs.nuget-auth && format('nuget_token={0}', github.token) || '' }}
           platforms: ${{ inputs.platforms }}
           push: true
           provenance: mode=max

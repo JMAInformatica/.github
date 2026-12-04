@@ -61,3 +61,6 @@ jobs:
 
       - name: Identidade do cosign
         run: bash tests/cosign_identity_test.sh
+
+      - name: nuget-auth
+        run: bash tests/nuget_auth_test.sh
