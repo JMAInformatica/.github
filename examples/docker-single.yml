@@ -34,5 +34,6 @@ jobs:
       # image: ghcr.io/jmainformatica/biblia_sagrada
       # build-args: |
       #   APP_ENVIRONMENT=Production
+      # nuget-auth: true  # segredo BuildKit nuget_token para pacotes privados
       # test-command: docker run --rm "$IMAGE" --version
       bump: ${{ inputs.bump }}
