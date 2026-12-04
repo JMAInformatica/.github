@@ -124,6 +124,45 @@ O WiX recebe as duas variáveis. O comando de build roda em Git Bash, com `PRODU
 
 Mantenha o `UpgradeCode` que o produto já usa. O trecho acima só mostra o lugar dele.
 
+## Runner
+
+`version.yml` e `docker-publish.yml` aceitam o input opcional `runs-on`. Quem não envia o input continua no runner hospedado `ubuntu-latest`. O valor é JSON e o workflow aplica `fromJSON` em `runs-on`. Uma string escolhe uma label. Uma lista exige um runner com todas as labels.
+
+| Chamada em `with:` | Runner |
+| --- | --- |
+| input omitido | `ubuntu-latest` |
+| `runs-on: '"self-hosted"'` | label `self-hosted` |
+| `runs-on: '"ubuntu-latest"'` | o mesmo padrão, explícito |
+| `runs-on: '["self-hosted", "linux"]'` | labels `self-hosted` e `linux` |
+
+Aspas simples por fora, JSON com aspas duplas por dentro. `self-hosted` sem aspas não é JSON e o `fromJSON` falha. `docker-publish.yml` repassa o mesmo valor ao `version.yml` interno. Quando o chamador calcula a versão num job separado, os dois `uses` precisam receber `runs-on`.
+
+```yaml
+jobs:
+  version:
+    permissions:
+      contents: write
+    uses: JMAInformatica/.github/.github/workflows/version.yml@main
+    with:
+      bump: ${{ inputs.bump }}
+      runs-on: '"self-hosted"'
+
+  publish:
+    needs: version
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+    uses: JMAInformatica/.github/.github/workflows/docker-publish.yml@main
+    with:
+      runs-on: '"self-hosted"'
+      dockerfile: Dockerfile
+      version: ${{ needs.version.outputs.version }}
+      channel: ${{ needs.version.outputs.channel }}
+```
+
+O cache `type=gha` não muda com o runner.
+
 ## `version.yml`
 
 Calcula a versão, cria a tag anotada e, na final, abre o GitHub Release.
@@ -144,8 +183,9 @@ jobs:
 | --- | --- | --- | --- |
 | `bump` | não | vazio | `major`, `minor` ou `patch`. Vazio no push da branch padrão (diária) e no push de `vX.Y.Z`. |
 | `tag` | não | vazio | Tag final explícita, com ou sem `v`. Não combine com `bump`. |
+| `runs-on` | não | `"ubuntu-latest"` | JSON do runner. Veja [Runner](#runner). |
 
-No push de `vX.Y.Z`, deixe os dois vazios. O workflow reconhece a tag pelo ref.
+No push de `vX.Y.Z`, deixe `bump` e `tag` vazios. O workflow reconhece a tag pelo ref.
 
 ### Outputs
 
@@ -192,6 +232,7 @@ Se `test-command` vier preenchido, o workflow constrói `linux/amd64`, carrega a
 | `version` | não | vazio | Versão já calculada, sem `v`. Obrigatória na matriz, junto com `channel`. |
 | `channel` | não | vazio | `daily` ou `final` quando `version` vem de fora. |
 | `bump` | não | vazio | Encaminhado ao cálculo interno quando `version` está vazio. |
+| `runs-on` | não | `"ubuntu-latest"` | JSON do runner do build e do cálculo interno. Veja [Runner](#runner). |
 
 ### Outputs
 
