@@ -24,7 +24,7 @@ if grep -n -E '^[[:space:]]+build-args:.*(token|nuget)' "$WF"; then
   fail "build-args referencia token/nuget"
 fi
 
-grep -A8 -E 'name: Testar imagem' "$WF" | grep -E 'NUGET_GITHUB_TOKEN:.*inputs\.nuget-auth' >/dev/null ||
+grep -A12 -E 'name: Testar imagem' "$WF" | grep -E 'NUGET_GITHUB_TOKEN:.*inputs\.nuget-auth' >/dev/null ||
   fail "Testar imagem sem NUGET_GITHUB_TOKEN condicionado a inputs.nuget-auth"
 
 grep -q 'nuget-auth' "$README" || fail "README sem nuget-auth"
