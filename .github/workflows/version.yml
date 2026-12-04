@@ -1,3 +1,12 @@
+# runs-on é JSON, aplicado com fromJSON. Sem o input, o job segue em ubuntu-latest.
+# Uma label:
+#   with:
+#     runs-on: '"self-hosted"'
+# Várias labels (o runner precisa ter todas):
+#   with:
+#     runs-on: '["self-hosted", "linux"]'
+# Aspas simples por fora e JSON com aspas duplas por dentro. self-hosted sem aspas
+# não é JSON e o fromJSON falha.
 name: Versão
 
 on:
@@ -13,6 +22,14 @@ on:
         type: string
         required: false
         default: ""
+      runs-on:
+        description: >-
+          Runner do job, em JSON. Uma string ("ubuntu-latest" ou "self-hosted")
+          ou uma lista de labels (["self-hosted", "linux"]).
+          Omitido, o padrão "ubuntu-latest" mantém o runner hospedado do GitHub.
+        type: string
+        required: false
+        default: '"ubuntu-latest"'
     outputs:
       version:
         description: Versão de marketing sem o prefixo v (2026.1.5.1 ou 1.2.0).
@@ -54,7 +71,7 @@ permissions:
 jobs:
   version:
     name: Calcular versão
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(inputs.runs-on) }}
     timeout-minutes: 10
     concurrency:
       group: jma-version-${{ github.repository }}

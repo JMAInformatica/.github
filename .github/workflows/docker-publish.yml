@@ -1,3 +1,13 @@
+# runs-on é JSON, aplicado com fromJSON no job de build e repassado ao version.yml interno.
+# Sem o input, os dois seguem em ubuntu-latest.
+# Uma label:
+#   with:
+#     runs-on: '"self-hosted"'
+# Várias labels (o runner precisa ter todas):
+#   with:
+#     runs-on: '["self-hosted", "linux"]'
+# Aspas simples por fora e JSON com aspas duplas por dentro. self-hosted sem aspas
+# não é JSON e o fromJSON falha.
 name: Publicar imagem
 
 on:
@@ -62,6 +72,15 @@ on:
         type: string
         required: false
         default: ""
+      runs-on:
+        description: >-
+          Runner do build e do cálculo de versão interno, em JSON. Uma string
+          ("ubuntu-latest" ou "self-hosted") ou uma lista de labels
+          (["self-hosted", "linux"]). Omitido, o padrão "ubuntu-latest" mantém
+          o runner hospedado do GitHub.
+        type: string
+        required: false
+        default: '"ubuntu-latest"'
     outputs:
       image:
         description: Nome da imagem publicada, sem tag.
@@ -93,12 +112,13 @@ jobs:
     uses: ./.github/workflows/version.yml
     with:
       bump: ${{ inputs.bump }}
+      runs-on: ${{ inputs.runs-on }}
 
   publish:
     name: Build e push
     needs: version
     if: ${{ !cancelled() && (needs.version.result == 'success' || needs.version.result == 'skipped') }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(inputs.runs-on) }}
     timeout-minutes: 45
     permissions:
       contents: read
