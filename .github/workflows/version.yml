@@ -1,10 +1,10 @@
-# runs-on é JSON, aplicado com fromJSON. Sem o input, o job segue em ubuntu-latest.
+# runs-on é JSON, aplicado com fromJSON. Sem o input, o job segue em self-hosted.
 # Uma label:
 #   with:
 #     runs-on: '"self-hosted"'
 # Várias labels (o runner precisa ter todas):
 #   with:
-#     runs-on: '["self-hosted", "linux"]'
+#     runs-on: '["self-hosted", "linux", "x64"]'
 # Aspas simples por fora e JSON com aspas duplas por dentro. self-hosted sem aspas
 # não é JSON e o fromJSON falha.
 name: Versão
@@ -24,12 +24,13 @@ on:
         default: ""
       runs-on:
         description: >-
-          Runner do job, em JSON. Uma string ("ubuntu-latest" ou "self-hosted")
-          ou uma lista de labels (["self-hosted", "linux"]).
-          Omitido, o padrão "ubuntu-latest" mantém o runner hospedado do GitHub.
+          Runner do job, em JSON. Uma string ("self-hosted") ou uma lista de
+          labels (["self-hosted", "linux", "x64"]). Omitido, o padrão é
+          self-hosted linux x64. Windows/macOS usam o runner hospedado do GitHub
+          nos workflows específicos (ex.: msi-release).
         type: string
         required: false
-        default: '"ubuntu-latest"'
+        default: '["self-hosted", "linux", "x64"]'
     outputs:
       version:
         description: Versão de marketing sem o prefixo v (2026.1.5.1 ou 1.2.0).
