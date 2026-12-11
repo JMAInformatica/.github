@@ -3,8 +3,10 @@
 Workflows de CI, versão, imagem GHCR e instalador MSI para os repositórios privados da organização. O repositório chamador cola um workflow curto e aponta para cá:
 
 ```yaml
-uses: JMAInformatica/.github/.github/workflows/<arquivo>@main
+uses: JMAInformatica/.github/.github/workflows/<arquivo>@v1
 ```
+
+`v1` é uma tag móvel: uma mudança compatível entra na `main` e a tag avança para ela (`git tag -f v1 && git push -f origin v1`). Mudança que quebra chamador vira `v2`, e os repos migram no seu tempo. Chamar por `@main` faz todo push aqui mudar o CI dos repos sem PR neles. Dentro destes workflows, cada action externa fica pinada por SHA com a versão em comentário, e o Dependabot deste repositório propõe as atualizações.
 
 A versão é decidida uma vez por execução. Imagem e MSI só publicam.
 
@@ -126,13 +128,13 @@ Mantenha o `UpgradeCode` que o produto já usa. O trecho acima só mostra o luga
 
 ## Runner
 
-`version.yml` e `docker-publish.yml` aceitam o input opcional `runs-on`. Quem não envia o input continua no runner hospedado `ubuntu-latest`. O valor é JSON e o workflow aplica `fromJSON` em `runs-on`. Uma string escolhe uma label. Uma lista exige um runner com todas as labels.
+`version.yml`, `docker-publish.yml` e os CIs por stack aceitam o input opcional `runs-on`. Quem não envia o input roda no runner self-hosted com as labels `self-hosted`, `linux` e `x64`, que não consome minutos do Actions. `msi-release.yml` compila no `windows-latest` hospedado e só roda em tag ou sob demanda. O valor é JSON e o workflow aplica `fromJSON` em `runs-on`. Uma string escolhe uma label. Uma lista exige um runner com todas as labels.
 
 | Chamada em `with:` | Runner |
 | --- | --- |
-| input omitido | `ubuntu-latest` |
+| input omitido | `self-hosted`, `linux` e `x64` |
 | `runs-on: '"self-hosted"'` | label `self-hosted` |
-| `runs-on: '"ubuntu-latest"'` | o mesmo padrão, explícito |
+| `runs-on: '"ubuntu-latest"'` | runner hospedado do GitHub (consome minutos) |
 | `runs-on: '["self-hosted", "linux"]'` | labels `self-hosted` e `linux` |
 
 Aspas simples por fora, JSON com aspas duplas por dentro. `self-hosted` sem aspas não é JSON e o `fromJSON` falha. `docker-publish.yml` repassa o mesmo valor ao `version.yml` interno. Quando o chamador calcula a versão num job separado, os dois `uses` precisam receber `runs-on`.
@@ -142,7 +144,7 @@ jobs:
   version:
     permissions:
       contents: write
-    uses: JMAInformatica/.github/.github/workflows/version.yml@main
+    uses: JMAInformatica/.github/.github/workflows/version.yml@v1
     with:
       bump: ${{ inputs.bump }}
       runs-on: '"self-hosted"'
@@ -153,7 +155,7 @@ jobs:
       contents: write
       packages: write
       id-token: write
-    uses: JMAInformatica/.github/.github/workflows/docker-publish.yml@main
+    uses: JMAInformatica/.github/.github/workflows/docker-publish.yml@v1
     with:
       runs-on: '"self-hosted"'
       dockerfile: Dockerfile
@@ -172,7 +174,7 @@ jobs:
   version:
     permissions:
       contents: write
-    uses: JMAInformatica/.github/.github/workflows/version.yml@main
+    uses: JMAInformatica/.github/.github/workflows/version.yml@v1
     with:
       bump: ${{ inputs.bump }}
 ```
@@ -183,7 +185,7 @@ jobs:
 | --- | --- | --- | --- |
 | `bump` | não | vazio | `major`, `minor` ou `patch`. Vazio no push da branch padrão (diária) e no push de `vX.Y.Z`. |
 | `tag` | não | vazio | Tag final explícita, com ou sem `v`. Não combine com `bump`. |
-| `runs-on` | não | `"ubuntu-latest"` | JSON do runner. Veja [Runner](#runner). |
+| `runs-on` | não | `["self-hosted", "linux", "x64"]` | JSON do runner. Veja [Runner](#runner). |
 
 No push de `vX.Y.Z`, deixe `bump` e `tag` vazios. O workflow reconhece a tag pelo ref.
 
@@ -233,7 +235,7 @@ Se `test-command` vier preenchido, o workflow constrói `linux/amd64`, carrega a
 | `version` | não | vazio | Versão já calculada, sem `v`. Obrigatória na matriz, junto com `channel`. |
 | `channel` | não | vazio | `daily` ou `final` quando `version` vem de fora. |
 | `bump` | não | vazio | Encaminhado ao cálculo interno quando `version` está vazio. |
-| `runs-on` | não | `"ubuntu-latest"` | JSON do runner do build e do cálculo interno. Veja [Runner](#runner). |
+| `runs-on` | não | `["self-hosted", "linux", "x64"]` | JSON do runner do build e do cálculo interno. Veja [Runner](#runner). |
 
 ### Pacotes NuGet privados (`nuget-auth`)
 
@@ -302,7 +304,7 @@ permissions:
 
 jobs:
   publish:
-    uses: JMAInformatica/.github/.github/workflows/docker-publish.yml@main
+    uses: JMAInformatica/.github/.github/workflows/docker-publish.yml@v1
     with:
       dockerfile: Dockerfile
       context: .
@@ -320,7 +322,7 @@ jobs:
   version:
     permissions:
       contents: write
-    uses: JMAInformatica/.github/.github/workflows/version.yml@main
+    uses: JMAInformatica/.github/.github/workflows/version.yml@v1
     with:
       bump: ${{ inputs.bump }}
 
@@ -341,7 +343,7 @@ jobs:
             dockerfile: web/Dockerfile
             context: web
             target: runner
-    uses: JMAInformatica/.github/.github/workflows/docker-publish.yml@main
+    uses: JMAInformatica/.github/.github/workflows/docker-publish.yml@v1
     with:
       version: ${{ needs.version.outputs.version }}
       channel: ${{ needs.version.outputs.channel }}
@@ -427,7 +429,7 @@ jobs:
   msi:
     permissions:
       contents: write
-    uses: JMAInformatica/.github/.github/workflows/msi-release.yml@main
+    uses: JMAInformatica/.github/.github/workflows/msi-release.yml@v1
     with:
       project: desktop/TrackOrbit.wixproj
       product-name: TrackOrbit
@@ -449,7 +451,7 @@ jobs:
   version:
     permissions:
       contents: write
-    uses: JMAInformatica/.github/.github/workflows/version.yml@main
+    uses: JMAInformatica/.github/.github/workflows/version.yml@v1
     with:
       bump: ${{ inputs.bump }}
 
@@ -459,7 +461,7 @@ jobs:
       contents: write
       packages: write
       id-token: write
-    uses: JMAInformatica/.github/.github/workflows/docker-publish.yml@main
+    uses: JMAInformatica/.github/.github/workflows/docker-publish.yml@v1
     with:
       dockerfile: Dockerfile
       version: ${{ needs.version.outputs.version }}
@@ -469,7 +471,7 @@ jobs:
     needs: version
     permissions:
       contents: write
-    uses: JMAInformatica/.github/.github/workflows/msi-release.yml@main
+    uses: JMAInformatica/.github/.github/workflows/msi-release.yml@v1
     with:
       project: desktop/SaleOrbit.wixproj
       product-name: SaleOrbit

@@ -22,7 +22,7 @@ jobs:
   version:
     permissions:
       contents: write
-    uses: JMAInformatica/.github/.github/workflows/version.yml@main
+    uses: JMAInformatica/.github/.github/workflows/version.yml@v1
     with:
       bump: ${{ inputs.bump }}
 
@@ -43,7 +43,7 @@ jobs:
             dockerfile: web/Dockerfile
             context: web
             target: runner
-    uses: JMAInformatica/.github/.github/workflows/docker-publish.yml@main
+    uses: JMAInformatica/.github/.github/workflows/docker-publish.yml@v1
     with:
       version: ${{ needs.version.outputs.version }}
       channel: ${{ needs.version.outputs.channel }}

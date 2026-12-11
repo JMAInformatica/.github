@@ -1,0 +1,14 @@
+version: 2
+updates:
+  # As actions estão pinadas por SHA com a versão em comentário; o Dependabot
+  # atualiza os dois juntos. Os repos chamam estes workflows por @v1, então
+  # uma atualização daqui só chega a eles quando a tag v1 avança.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: America/Sao_Paulo
+    groups:
+      actions:
+        patterns: ["*"]

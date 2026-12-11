@@ -23,7 +23,7 @@ jobs:
   msi:
     permissions:
       contents: write
-    uses: JMAInformatica/.github/.github/workflows/msi-release.yml@main
+    uses: JMAInformatica/.github/.github/workflows/msi-release.yml@v1
     with:
       project: desktop/TrackOrbit.wixproj
       product-name: TrackOrbit

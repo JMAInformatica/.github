@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Confere os uses: dos workflows reutilizáveis.
 # Caminho local (./ e $/) é arquivo deste repositório e não precisa de rede.
-# Tag remota (owner/repo@ref) só existe se o GitHub responder; sem rede o teste falha
-# em vez de fingir que a tag foi verificada.
+# Referência remota (owner/repo@ref) precisa ser SHA de 40 caracteres com a versão
+# em comentário, e o commit só existe se o GitHub responder; sem rede o teste
+# falha em vez de fingir que a referência foi verificada.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -73,6 +74,12 @@ for file in "${files[@]}"; do
     if [[ -z "$owner" || -z "$name" || -z "$ref" ]]; then
       fail "${file}:${lineno} uses inválido: ${spec}"
     fi
+    if [[ ! "$ref" =~ ^[0-9a-f]{40}$ ]]; then
+      fail "${file}:${lineno} ${owner}/${name}@${ref} não está pinado por SHA"
+    fi
+    if [[ ! "$raw" =~ \#[[:space:]]*v[0-9] ]]; then
+      fail "${file}:${lineno} ${owner}/${name} pinado sem a versão em comentário"
+    fi
     errfile="$(mktemp)"
     if ! ref_exists "$owner" "$name" "$ref" 2>"$errfile"; then
       detail="$(tr '\n' ' ' <"$errfile")"
@@ -86,4 +93,4 @@ if ((remote_ok == 0)); then
   fail "nenhuma referência remota foi conferida"
 fi
 
-echo "${local_ok} caminhos locais e ${remote_ok} tags remotas existem."
+echo "${local_ok} caminhos locais e ${remote_ok} SHAs remotos existem."

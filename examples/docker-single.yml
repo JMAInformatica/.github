@@ -26,7 +26,7 @@ permissions:
 
 jobs:
   publish:
-    uses: JMAInformatica/.github/.github/workflows/docker-publish.yml@main
+    uses: JMAInformatica/.github/.github/workflows/docker-publish.yml@v1
     with:
       dockerfile: Dockerfile
       context: .
