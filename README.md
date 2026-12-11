@@ -597,6 +597,56 @@ jobs:
 
 Quando o repo publica imagem a cada push na `main`, o `ci.yml` roda em `pull_request` e `workflow_call`, e o `docker-publish.yml` chama `./.github/workflows/ci.yml` antes de versionar. O teste roda uma vez por push, com o mesmo Postgres do PR.
 
+## Segurança: `gitleaks.yml` e `dependency-review.yml`
+
+### `gitleaks.yml`
+
+Varre segredos com gitleaks 8.30.1, baixado da release oficial e conferido por SHA-256. Em `pull_request` olha só os commits do PR; em `push`, os commits novos; no primeiro push de uma branch, em `workflow_dispatch` e em `schedule`, o histórico inteiro. Achados saem com o valor redigido e reprovam o job.
+
+| Input | Padrão | Uso |
+| --- | --- | --- |
+| `config` | vazio | `.gitleaks.toml` do repo (allowlist de falso positivo) |
+| `full-history` | `false` | força varredura do histórico inteiro |
+| `timeout-minutes` | `15` | limite do job |
+| `runs-on` | self-hosted linux x64 | runner em JSON |
+
+```yaml
+jobs:
+  gitleaks:
+    permissions:
+      contents: read
+    uses: JMAInformatica/.github/.github/workflows/gitleaks.yml@v1
+```
+
+### `dependency-review.yml`
+
+| `mode` | O que faz | Requisito |
+| --- | --- | --- |
+| `audit` (padrão) | `npm audit` em `npm-directories` e `dotnet list package --vulnerable --include-transitive` em `dotnet-solutions` | nenhum; funciona em qualquer evento |
+| `github` | `actions/dependency-review-action` sobre o diff do PR | repo privado precisa de GitHub Advanced Security; fora de PR não faz nada |
+
+| Input | Padrão | Uso |
+| --- | --- | --- |
+| `fail-on-severity` | `high` | `low`, `moderate`, `high` ou `critical` |
+| `npm-directories` | vazio | diretórios com `package-lock.json` |
+| `npm-omit-dev` | `false` | ignora devDependencies |
+| `dotnet-solutions` | vazio | `.slnx`, `.sln` ou `.csproj` |
+| `nuget-auth` | `false` | restore do GitHub Packages |
+| `node-version`, `dotnet-version` | `26.14.0`, `10.0.x` | ferramentas |
+
+```yaml
+jobs:
+  deps:
+    permissions:
+      contents: read
+    uses: JMAInformatica/.github/.github/workflows/dependency-review.yml@v1
+    with:
+      npm-directories: clients/byllops-client-js
+      dotnet-solutions: ByllOps.slnx
+```
+
+Uma vulnerabilidade nova publicada hoje reprova o CI de amanhã sem mudança no código. Por isso o modo `audit` fica melhor num job separado do CI obrigatório, ou agendado.
+
 ## Padrão de `.env`
 
 Cada projeto versiona um `.env.example` com todas as variáveis que o processo lê. O `.env` real fica no `.gitignore` e no `.dockerignore`. O compose aponta `env_file` para o `.env`. Segredo não entra na imagem e não entra em `build-args`.

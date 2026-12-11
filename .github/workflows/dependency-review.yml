@@ -1,0 +1,177 @@
+# Revisão de dependências vulneráveis, reutilizável.
+#
+# mode: audit (padrão) roda npm audit nos diretórios npm e
+# dotnet list package --vulnerable nas soluções .NET. Funciona em repo
+# privado sem GitHub Advanced Security e em qualquer evento.
+#
+# mode: github usa a actions/dependency-review-action, que só olha o que o PR
+# muda. Em repo privado exige GitHub Advanced Security (dependency graph);
+# fora de pull_request o job não faz nada.
+#
+# O job não declara permissions: herda as do chamador (contents: read; com
+# nuget-auth, packages: read; no mode github, pull-requests: write só se
+# quiser o comentário no PR).
+#
+#   jobs:
+#     deps:
+#       permissions:
+#         contents: read
+#       uses: JMAInformatica/.github/.github/workflows/dependency-review.yml@v1
+#       with:
+#         npm-directories: . clients/js
+#         dotnet-solutions: ByllOps.slnx
+name: Revisão de dependências
+
+on:
+  workflow_call:
+    inputs:
+      mode:
+        description: audit (npm audit e dotnet list package --vulnerable) ou github (dependency-review-action).
+        required: false
+        type: string
+        default: audit
+      fail-on-severity:
+        description: Severidade mínima que reprova (low, moderate, high, critical).
+        required: false
+        type: string
+        default: high
+      npm-directories:
+        description: Diretórios com package-lock.json, separados por espaço (mode audit).
+        required: false
+        type: string
+        default: ""
+      npm-omit-dev:
+        description: Ignora devDependencies no npm audit (o que vai para a imagem).
+        required: false
+        type: boolean
+        default: false
+      dotnet-solutions:
+        description: .slnx/.sln/.csproj separados por espaço (mode audit).
+        required: false
+        type: string
+        default: ""
+      dotnet-version:
+        description: SDK para o dotnet list package.
+        required: false
+        type: string
+        default: "10.0.x"
+      nuget-auth:
+        description: Exporta NUGET_GITHUB_TOKEN (github.token) para o restore do GitHub Packages.
+        required: false
+        type: boolean
+        default: false
+      node-version:
+        description: Versão do Node para o npm audit.
+        required: false
+        type: string
+        default: "26.14.0"
+      timeout-minutes:
+        description: Limite do job.
+        required: false
+        type: number
+        default: 15
+      runs-on:
+        description: Runner em JSON. Padrão self-hosted linux x64.
+        required: false
+        type: string
+        default: '["self-hosted", "linux", "x64"]'
+
+jobs:
+  review:
+    name: Dependências
+    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    steps:
+      - name: Validar inputs
+        env:
+          MODE: ${{ inputs.mode }}
+          SEVERITY: ${{ inputs.fail-on-severity }}
+          NPM_DIRS: ${{ inputs.npm-directories }}
+          DOTNET_SOLUTIONS: ${{ inputs.dotnet-solutions }}
+        run: |
+          set -euo pipefail
+          case "$MODE" in audit | github) ;; *) echo "mode inválido: $MODE" >&2; exit 1 ;; esac
+          case "$SEVERITY" in low | moderate | high | critical) ;; *) echo "fail-on-severity inválido: $SEVERITY" >&2; exit 1 ;; esac
+          if [[ "$MODE" == "audit" && -z "${NPM_DIRS//[[:space:]]/}${DOTNET_SOLUTIONS//[[:space:]]/}" ]]; then
+            echo "mode audit precisa de npm-directories ou dotnet-solutions." >&2
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Dependency review (GitHub)
+        if: inputs.mode == 'github' && startsWith(github.event_name, 'pull_request')
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: ${{ inputs.fail-on-severity }}
+
+      - name: Node
+        if: inputs.mode == 'audit' && inputs.npm-directories != ''
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ inputs.node-version }}
+
+      - name: npm audit
+        if: inputs.mode == 'audit' && inputs.npm-directories != ''
+        env:
+          NPM_DIRS: ${{ inputs.npm-directories }}
+          SEVERITY: ${{ inputs.fail-on-severity }}
+          OMIT_DEV: ${{ inputs.npm-omit-dev }}
+        run: |
+          set -euo pipefail
+          extra=()
+          if [[ "$OMIT_DEV" == "true" ]]; then
+            extra+=(--omit=dev)
+          fi
+          status=0
+          for dir in $NPM_DIRS; do
+            echo "::group::npm audit em ${dir}"
+            if ! (cd "$dir" && npm audit --package-lock-only --audit-level="$SEVERITY" "${extra[@]}"); then
+              echo "::error::npm audit reprovou ${dir} (severidade >= ${SEVERITY})"
+              status=1
+            fi
+            echo "::endgroup::"
+          done
+          exit "$status"
+
+      - name: SDK .NET
+        if: inputs.mode == 'audit' && inputs.dotnet-solutions != ''
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: ${{ inputs.dotnet-version }}
+
+      - name: dotnet list package --vulnerable
+        if: inputs.mode == 'audit' && inputs.dotnet-solutions != ''
+        env:
+          DOTNET_SOLUTIONS: ${{ inputs.dotnet-solutions }}
+          SEVERITY: ${{ inputs.fail-on-severity }}
+          NUGET_AUTH: ${{ inputs.nuget-auth }}
+          NUGET_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ "$NUGET_AUTH" == "true" ]]; then
+            echo "::add-mask::${NUGET_TOKEN}"
+            export NUGET_GITHUB_TOKEN="$NUGET_TOKEN"
+          fi
+          case "$SEVERITY" in
+            low) pattern='Low|Moderate|High|Critical' ;;
+            moderate) pattern='Moderate|High|Critical' ;;
+            high) pattern='High|Critical' ;;
+            critical) pattern='Critical' ;;
+          esac
+          status=0
+          for sln in $DOTNET_SOLUTIONS; do
+            echo "::group::dotnet list ${sln} package --vulnerable"
+            dotnet restore "$sln"
+            report="$(dotnet list "$sln" package --vulnerable --include-transitive)"
+            printf '%s\n' "$report"
+            if grep -Eq "^[[:space:]]+>.*[[:space:]](${pattern})[[:space:]]" <<<"$report"; then
+              echo "::error::${sln} tem pacote vulnerável (severidade >= ${SEVERITY})"
+              status=1
+            fi
+            echo "::endgroup::"
+          done
+          exit "$status"
