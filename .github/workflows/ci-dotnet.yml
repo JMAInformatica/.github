@@ -1,0 +1,220 @@
+# CI .NET reutilizável: restore, build e test de uma solução ou projeto.
+# Postgres efêmero opcional (versão central abaixo) e restore autenticado
+# no GitHub Packages opcional (nuget-auth).
+#
+# O job não declara permissions: herda as do chamador. Com nuget-auth, o
+# chamador precisa conceder packages: read.
+#
+#   jobs:
+#     dotnet:
+#       permissions:
+#         contents: read
+#       uses: JMAInformatica/.github/.github/workflows/ci-dotnet.yml@v1
+#       with:
+#         solution: ByllOps.slnx
+#         postgres: true
+#         postgres-env: BYLLOPS_TEST_PG
+name: CI .NET
+
+on:
+  workflow_call:
+    inputs:
+      solution:
+        description: Caminho da .slnx/.sln ou do .csproj usado no restore, build e test.
+        required: true
+        type: string
+      dotnet-version:
+        description: SDK passado ao setup-dotnet.
+        required: false
+        type: string
+        default: "10.0.x"
+      test:
+        description: false só compila (restore e build), sem dotnet test.
+        required: false
+        type: boolean
+        default: true
+      test-args:
+        description: Argumentos extras do dotnet test (filtro, logger).
+        required: false
+        type: string
+        default: ""
+      postgres:
+        description: Sobe um Postgres efêmero (postgres-image) como service container.
+        required: false
+        type: boolean
+        default: false
+      postgres-image:
+        description: Imagem do Postgres. O padrão acompanha a produção (18).
+        required: false
+        type: string
+        default: "postgres:18"
+      postgres-database:
+        description: Banco criado no Postgres efêmero e usado nas strings de conexão.
+        required: false
+        type: string
+        default: "ci_test"
+      postgres-env:
+        description: >-
+          Variáveis (separadas por espaço) que recebem a string Npgsql
+          Host=...;Port=...;Database=...;Username=...;Password=....
+        required: false
+        type: string
+        default: ""
+      postgres-url-env:
+        description: Variáveis (separadas por espaço) que recebem postgresql://usuario:senha@localhost:porta/banco.
+        required: false
+        type: string
+        default: ""
+      nuget-auth:
+        description: Exporta NUGET_GITHUB_TOKEN (github.token) para restaurar pacotes do GitHub Packages.
+        required: false
+        type: boolean
+        default: false
+      env:
+        description: >-
+          Linhas KEY=VALUE exportadas para os passos. Valores de CI, nunca segredo.
+          ${PGHOST}, ${PGPORT}, ${PGUSER}, ${PGPASSWORD} e ${PGDATABASE} são trocados
+          pelos dados do Postgres efêmero.
+        required: false
+        type: string
+        default: ""
+      setup-command:
+        description: Bash executado depois do setup-dotnet e antes do restore.
+        required: false
+        type: string
+        default: ""
+      working-directory:
+        description: Diretório dos comandos dotnet.
+        required: false
+        type: string
+        default: "."
+      timeout-minutes:
+        description: Limite do job.
+        required: false
+        type: number
+        default: 30
+      runs-on:
+        description: Runner em JSON. Padrão self-hosted linux x64 (não consome minutos do Actions).
+        required: false
+        type: string
+        default: '["self-hosted", "linux", "x64"]'
+
+jobs:
+  dotnet:
+    name: .NET
+    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    services:
+      # Imagem vazia: o runner não sobe o service. A senha é literal de CI para
+      # um container descartável, não um segredo.
+      postgres:
+        image: ${{ inputs.postgres && inputs.postgres-image || '' }}
+        env:
+          POSTGRES_USER: jma_ci
+          POSTGRES_PASSWORD: jma-ci-only
+          POSTGRES_DB: ${{ inputs.postgres-database }}
+        ports:
+          - 5432
+        options: >-
+          --health-cmd "pg_isready -U jma_ci -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: SDK .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: ${{ inputs.dotnet-version }}
+
+      - name: Ambiente
+        env:
+          USE_POSTGRES: ${{ inputs.postgres }}
+          PG_PORT: ${{ job.services.postgres.ports['5432'] }}
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+          PG_DATABASE: ${{ inputs.postgres-database }}
+          PG_ENV: ${{ inputs.postgres-env }}
+          PG_URL_ENV: ${{ inputs.postgres-url-env }}
+          NUGET_AUTH: ${{ inputs.nuget-auth }}
+          NUGET_TOKEN: ${{ github.token }}
+          EXTRA_ENV: ${{ inputs.env }}
+        run: |
+          set -euo pipefail
+          pg_host="" pg_port="" pg_user="" pg_password="" pg_database=""
+          if [[ "$USE_POSTGRES" == "true" ]]; then
+            if [[ -z "$PG_PORT" ]]; then
+              echo "postgres: true, mas o service não expôs porta." >&2
+              exit 1
+            fi
+            pg_host=localhost pg_port="$PG_PORT" pg_user=jma_ci pg_password=jma-ci-only pg_database="$PG_DATABASE"
+            {
+              echo "PGHOST=${pg_host}"
+              echo "PGPORT=${pg_port}"
+              echo "PGUSER=${pg_user}"
+              echo "PGPASSWORD=${pg_password}"
+              echo "PGDATABASE=${pg_database}"
+              echo "PG_CONTAINER=${PG_CONTAINER}"
+            } >>"$GITHUB_ENV"
+            for name in $PG_ENV; do
+              echo "${name}=Host=${pg_host};Port=${pg_port};Database=${pg_database};Username=${pg_user};Password=${pg_password}" >>"$GITHUB_ENV"
+            done
+            for name in $PG_URL_ENV; do
+              echo "${name}=postgresql://${pg_user}:${pg_password}@${pg_host}:${pg_port}/${pg_database}" >>"$GITHUB_ENV"
+            done
+          elif [[ -n "$PG_ENV$PG_URL_ENV" ]]; then
+            echo "postgres-env/postgres-url-env exigem postgres: true." >&2
+            exit 1
+          fi
+          declare -A pg=(
+            [PGHOST]="$pg_host" [PGPORT]="$pg_port" [PGUSER]="$pg_user"
+            [PGPASSWORD]="$pg_password" [PGDATABASE]="$pg_database"
+          )
+          if [[ "$NUGET_AUTH" == "true" ]]; then
+            echo "::add-mask::${NUGET_TOKEN}"
+            echo "NUGET_GITHUB_TOKEN=${NUGET_TOKEN}" >>"$GITHUB_ENV"
+          fi
+          while IFS= read -r line || [[ -n "$line" ]]; do
+            [[ -z "${line//[[:space:]]/}" || "$line" =~ ^[[:space:]]*# ]] && continue
+            if [[ ! "$line" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; then
+              echo "linha de env inválida (esperado KEY=VALUE): ${line%%=*}" >&2
+              exit 1
+            fi
+            for key in "${!pg[@]}"; do
+              placeholder="\${${key}}"
+              line="${line//"$placeholder"/${pg[$key]}}"
+            done
+            echo "$line" >>"$GITHUB_ENV"
+          done <<<"$EXTRA_ENV"
+
+      - name: Preparação
+        if: inputs.setup-command != ''
+        env:
+          SETUP_COMMAND: ${{ inputs.setup-command }}
+        run: bash -euo pipefail -c "$SETUP_COMMAND"
+
+      - name: Restore
+        env:
+          SOLUTION: ${{ inputs.solution }}
+        run: dotnet restore "$SOLUTION"
+
+      - name: Build
+        env:
+          SOLUTION: ${{ inputs.solution }}
+        run: dotnet build "$SOLUTION" --configuration Release --no-restore
+
+      - name: Test
+        if: inputs.test
+        env:
+          SOLUTION: ${{ inputs.solution }}
+          TEST_ARGS: ${{ inputs.test-args }}
+        run: |
+          set -euo pipefail
+          read -r -a extra <<<"$TEST_ARGS"
+          dotnet test "$SOLUTION" --configuration Release --no-build --verbosity normal "${extra[@]}"

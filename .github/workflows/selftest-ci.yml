@@ -1,0 +1,66 @@
+# Autoteste dos CIs reutilizáveis (ci-dotnet, ci-node, ci-php) contra as
+# fixtures de tests/fixtures, no mesmo runner self-hosted dos repos.
+name: Autoteste dos CIs
+
+on:
+  push:
+    paths:
+      - .github/workflows/ci-*.yml
+      - .github/workflows/selftest-ci.yml
+      - tests/fixtures/**
+  pull_request:
+    paths:
+      - .github/workflows/ci-*.yml
+      - .github/workflows/selftest-ci.yml
+      - tests/fixtures/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: selftest-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dotnet:
+    uses: ./.github/workflows/ci-dotnet.yml
+    with:
+      solution: tests/fixtures/dotnet/Fixture.Tests.csproj
+      env: |
+        FIXTURE_FLAG=ok
+
+  node:
+    uses: ./.github/workflows/ci-node.yml
+    with:
+      working-directory: tests/fixtures/node
+      scripts: lint test build
+      env: |
+        FIXTURE_FLAG=ok
+
+  node-postgres:
+    uses: ./.github/workflows/ci-node.yml
+    with:
+      working-directory: tests/fixtures/node
+      scripts: test
+      postgres: true
+      postgres-database: fixture_db
+      postgres-env: FIXTURE_PG
+      postgres-url-env: DATABASE_URL
+      postgres-extensions: pg_trgm
+      env: |
+        FIXTURE_FLAG=ok
+        EXPECT_POSTGRES=true
+        FIXTURE_PORT=${PGPORT}
+      post-command: |
+        test "$(docker exec "$PG_CONTAINER" psql -tA -U "$PGUSER" -d "$PGDATABASE" \
+          -c "select count(*) from pg_extension where extname = 'pg_trgm'")" = 1
+        docker exec "$PG_CONTAINER" postgres --version | grep -q ' 18\.'
+
+  php:
+    uses: ./.github/workflows/ci-php.yml
+    with:
+      extensions: pdo_mysql
+      lint-paths: tests/fixtures/php
+      working-directory: tests/fixtures/php
+      commands: php soma.test.php

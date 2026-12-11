@@ -1,0 +1,241 @@
+# CI Node reutilizável: npm ci e scripts do package.json (lint, typecheck,
+# test, build, na ordem pedida). A versão do Node fica centralizada aqui e
+# acompanha as imagens Docker; node-version-file (.nvmrc) tem precedência.
+# Postgres efêmero opcional, com extensões.
+#
+# O job não declara permissions: herda as do chamador.
+#
+#   jobs:
+#     web:
+#       permissions:
+#         contents: read
+#       uses: JMAInformatica/.github/.github/workflows/ci-node.yml@v1
+#       with:
+#         scripts: lint typecheck test build
+name: CI Node
+
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        description: Diretório do package.json.
+        required: false
+        type: string
+        default: "."
+      node-version:
+        description: Versão do Node. O padrão acompanha as imagens Docker (node:26.14.0).
+        required: false
+        type: string
+        default: "26.14.0"
+      node-version-file:
+        description: Arquivo de versão (.nvmrc) relativo à raiz do repo. Tem precedência sobre node-version.
+        required: false
+        type: string
+        default: ""
+      npm-ci-args:
+        description: Argumentos extras do npm ci (ex. --legacy-peer-deps).
+        required: false
+        type: string
+        default: ""
+      scripts:
+        description: Scripts do package.json, separados por espaço, rodados em ordem com npm run.
+        required: false
+        type: string
+        default: "lint typecheck test build"
+      postgres:
+        description: Sobe um Postgres efêmero (postgres-image) como service container.
+        required: false
+        type: boolean
+        default: false
+      postgres-image:
+        description: Imagem do Postgres. O padrão acompanha a produção (18).
+        required: false
+        type: string
+        default: "postgres:18"
+      postgres-database:
+        description: Banco criado no Postgres efêmero e usado nas strings de conexão.
+        required: false
+        type: string
+        default: "ci_test"
+      postgres-env:
+        description: >-
+          Variáveis (separadas por espaço) que recebem a string Npgsql
+          Host=...;Port=...;Database=...;Username=...;Password=....
+        required: false
+        type: string
+        default: ""
+      postgres-url-env:
+        description: Variáveis (separadas por espaço) que recebem postgresql://usuario:senha@localhost:porta/banco.
+        required: false
+        type: string
+        default: ""
+      postgres-extensions:
+        description: Extensões criadas no banco antes dos scripts (ex. unaccent pg_trgm ltree).
+        required: false
+        type: string
+        default: ""
+      env:
+        description: >-
+          Linhas KEY=VALUE exportadas para os passos. Valores de CI, nunca segredo.
+          ${PGHOST}, ${PGPORT}, ${PGUSER}, ${PGPASSWORD} e ${PGDATABASE} são trocados
+          pelos dados do Postgres efêmero.
+        required: false
+        type: string
+        default: ""
+      setup-command:
+        description: Bash executado depois do npm ci e antes dos scripts (no working-directory).
+        required: false
+        type: string
+        default: ""
+      post-command:
+        description: Bash executado depois dos scripts (no working-directory). PG_CONTAINER tem o id do Postgres.
+        required: false
+        type: string
+        default: ""
+      timeout-minutes:
+        description: Limite do job.
+        required: false
+        type: number
+        default: 30
+      runs-on:
+        description: Runner em JSON. Padrão self-hosted linux x64 (não consome minutos do Actions).
+        required: false
+        type: string
+        default: '["self-hosted", "linux", "x64"]'
+
+jobs:
+  node:
+    name: Node
+    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    services:
+      # Imagem vazia: o runner não sobe o service. A senha é literal de CI para
+      # um container descartável, não um segredo.
+      postgres:
+        image: ${{ inputs.postgres && inputs.postgres-image || '' }}
+        env:
+          POSTGRES_USER: jma_ci
+          POSTGRES_PASSWORD: jma-ci-only
+          POSTGRES_DB: ${{ inputs.postgres-database }}
+        ports:
+          - 5432
+        options: >-
+          --health-cmd "pg_isready -U jma_ci -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ inputs.node-version-file == '' && inputs.node-version || '' }}
+          node-version-file: ${{ inputs.node-version-file }}
+          cache: npm
+          cache-dependency-path: ${{ inputs.working-directory }}/package-lock.json
+
+      - name: Ambiente
+        env:
+          USE_POSTGRES: ${{ inputs.postgres }}
+          PG_PORT: ${{ job.services.postgres.ports['5432'] }}
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+          PG_DATABASE: ${{ inputs.postgres-database }}
+          PG_ENV: ${{ inputs.postgres-env }}
+          PG_URL_ENV: ${{ inputs.postgres-url-env }}
+          EXTRA_ENV: ${{ inputs.env }}
+        run: |
+          set -euo pipefail
+          pg_host="" pg_port="" pg_user="" pg_password="" pg_database=""
+          if [[ "$USE_POSTGRES" == "true" ]]; then
+            if [[ -z "$PG_PORT" ]]; then
+              echo "postgres: true, mas o service não expôs porta." >&2
+              exit 1
+            fi
+            pg_host=localhost pg_port="$PG_PORT" pg_user=jma_ci pg_password=jma-ci-only pg_database="$PG_DATABASE"
+            {
+              echo "PGHOST=${pg_host}"
+              echo "PGPORT=${pg_port}"
+              echo "PGUSER=${pg_user}"
+              echo "PGPASSWORD=${pg_password}"
+              echo "PGDATABASE=${pg_database}"
+              echo "PG_CONTAINER=${PG_CONTAINER}"
+            } >>"$GITHUB_ENV"
+            for name in $PG_ENV; do
+              echo "${name}=Host=${pg_host};Port=${pg_port};Database=${pg_database};Username=${pg_user};Password=${pg_password}" >>"$GITHUB_ENV"
+            done
+            for name in $PG_URL_ENV; do
+              echo "${name}=postgresql://${pg_user}:${pg_password}@${pg_host}:${pg_port}/${pg_database}" >>"$GITHUB_ENV"
+            done
+          elif [[ -n "$PG_ENV$PG_URL_ENV" ]]; then
+            echo "postgres-env/postgres-url-env exigem postgres: true." >&2
+            exit 1
+          fi
+          declare -A pg=(
+            [PGHOST]="$pg_host" [PGPORT]="$pg_port" [PGUSER]="$pg_user"
+            [PGPASSWORD]="$pg_password" [PGDATABASE]="$pg_database"
+          )
+          while IFS= read -r line || [[ -n "$line" ]]; do
+            [[ -z "${line//[[:space:]]/}" || "$line" =~ ^[[:space:]]*# ]] && continue
+            if [[ ! "$line" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; then
+              echo "linha de env inválida (esperado KEY=VALUE): ${line%%=*}" >&2
+              exit 1
+            fi
+            for key in "${!pg[@]}"; do
+              placeholder="\${${key}}"
+              line="${line//"$placeholder"/${pg[$key]}}"
+            done
+            echo "$line" >>"$GITHUB_ENV"
+          done <<<"$EXTRA_ENV"
+
+      - name: Extensões do Postgres
+        if: inputs.postgres && inputs.postgres-extensions != ''
+        env:
+          EXTENSIONS: ${{ inputs.postgres-extensions }}
+        run: |
+          set -euo pipefail
+          for ext in $EXTENSIONS; do
+            if [[ ! "$ext" =~ ^[a-z_][a-z0-9_]*$ ]]; then
+              echo "extensão inválida: $ext" >&2
+              exit 1
+            fi
+            docker exec "$PG_CONTAINER" psql -v ON_ERROR_STOP=1 -U "$PGUSER" -d "$PGDATABASE" \
+              -c "CREATE EXTENSION IF NOT EXISTS ${ext};"
+          done
+
+      - name: npm ci
+        env:
+          NPM_CI_ARGS: ${{ inputs.npm-ci-args }}
+        run: |
+          set -euo pipefail
+          read -r -a extra <<<"$NPM_CI_ARGS"
+          npm ci "${extra[@]}"
+
+      - name: Preparação
+        if: inputs.setup-command != ''
+        env:
+          SETUP_COMMAND: ${{ inputs.setup-command }}
+        run: bash -euo pipefail -c "$SETUP_COMMAND"
+
+      - name: Scripts
+        env:
+          SCRIPTS: ${{ inputs.scripts }}
+        run: |
+          set -euo pipefail
+          for script in $SCRIPTS; do
+            echo "::group::npm run ${script}"
+            npm run "$script"
+            echo "::endgroup::"
+          done
+
+      - name: Pós
+        if: inputs.post-command != ''
+        env:
+          POST_COMMAND: ${{ inputs.post-command }}
+        run: bash -euo pipefail -c "$POST_COMMAND"

@@ -1,6 +1,6 @@
 # Workflows reutilizáveis da JMA Informática
 
-Workflows de versão, imagem GHCR e instalador MSI para os repositórios privados da organização. O repositório chamador cola um workflow curto e aponta para cá:
+Workflows de CI, versão, imagem GHCR e instalador MSI para os repositórios privados da organização. O repositório chamador cola um workflow curto e aponta para cá:
 
 ```yaml
 uses: JMAInformatica/.github/.github/workflows/<arquivo>@main
@@ -485,6 +485,116 @@ jobs:
       WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
 ```
 
+## CI por stack: `ci-dotnet.yml`, `ci-node.yml`, `ci-php.yml`
+
+Cada repo chama o reutilizável da sua stack no `ci.yml` em vez de repetir checkout, SDK, Postgres e scripts. As versões ficam centralizadas aqui: Node `26.14.0` (o mesmo das imagens `node:26.14.0`), Postgres `postgres:18` (o mesmo da produção), .NET `10.0.x` e PHP `8.6`. Quem precisa de outra versão passa o input; mudar o padrão é um PR neste repositório.
+
+Os três rodam por padrão no runner self-hosted (`["self-hosted", "linux", "x64"]`) e não declaram `permissions`: o job chamador declara `contents: read` (e `packages: read` com `nuget-auth`).
+
+### Postgres efêmero
+
+`ci-dotnet.yml` e `ci-node.yml` sobem um Postgres de serviço quando `postgres: true`. O banco `postgres-database` (padrão `ci_test`) já existe quando os passos rodam. O workflow exporta `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE` e `PG_CONTAINER`, e monta as strings de conexão nas variáveis pedidas:
+
+| Input | Formato |
+| --- | --- |
+| `postgres-env: BYLLOPS_TEST_PG` | `Host=localhost;Port=…;Database=…;Username=…;Password=…` (Npgsql) |
+| `postgres-url-env: DATABASE_URL` | `postgresql://usuario:senha@localhost:porta/banco` |
+
+Usuário e senha são literais de CI de um container descartável. Em `env:` os marcadores `${PGHOST}`, `${PGPORT}`, `${PGUSER}`, `${PGPASSWORD}` e `${PGDATABASE}` são trocados pelos valores do serviço.
+
+### `ci-dotnet.yml`
+
+| Input | Padrão | Uso |
+| --- | --- | --- |
+| `solution` | obrigatório | `.slnx`, `.sln` ou `.csproj` do restore, build e test |
+| `dotnet-version` | `10.0.x` | SDK |
+| `test` | `true` | `false` só compila |
+| `test-args` | vazio | argumentos extras do `dotnet test` |
+| `postgres`, `postgres-image`, `postgres-database`, `postgres-env`, `postgres-url-env` | ver acima | Postgres efêmero |
+| `nuget-auth` | `false` | exporta `NUGET_GITHUB_TOKEN` para o GitHub Packages |
+| `env` | vazio | linhas `KEY=VALUE` |
+| `setup-command` | vazio | bash antes do restore |
+| `working-directory` | `.` | diretório dos comandos |
+| `timeout-minutes` | `30` | limite do job |
+| `runs-on` | self-hosted linux x64 | runner em JSON |
+
+```yaml
+jobs:
+  api:
+    permissions:
+      contents: read
+      packages: read
+    uses: JMAInformatica/.github/.github/workflows/ci-dotnet.yml@v1
+    with:
+      solution: DrReserva.slnx
+      nuget-auth: true
+      postgres: true
+      postgres-env: DRRESERVA_TEST_PG
+```
+
+### `ci-node.yml`
+
+Roda `npm ci` e depois `npm run` de cada script de `scripts`, na ordem. Sem `package-lock.json` o `npm ci` falha de propósito.
+
+| Input | Padrão | Uso |
+| --- | --- | --- |
+| `working-directory` | `.` | diretório do `package.json` |
+| `node-version` | `26.14.0` | versão do Node |
+| `node-version-file` | vazio | `.nvmrc`, tem precedência |
+| `npm-ci-args` | vazio | ex. `--legacy-peer-deps` |
+| `scripts` | `lint typecheck test build` | scripts do `package.json` |
+| `postgres` e afins | ver acima | Postgres efêmero |
+| `postgres-extensions` | vazio | ex. `unaccent pg_trgm ltree` |
+| `env` | vazio | linhas `KEY=VALUE` |
+| `setup-command` | vazio | bash depois do `npm ci` |
+| `post-command` | vazio | bash depois dos scripts |
+| `timeout-minutes` | `30` | limite do job |
+| `runs-on` | self-hosted linux x64 | runner em JSON |
+
+```yaml
+jobs:
+  web:
+    permissions:
+      contents: read
+    uses: JMAInformatica/.github/.github/workflows/ci-node.yml@v1
+    with:
+      scripts: lint typecheck test build
+      env: |
+        AUTH_SECRET=ci-only-secret-with-at-least-32-characters
+```
+
+### `ci-php.yml`
+
+O `setup-php` exige sudo no runner self-hosted, então o PHP roda numa imagem `php:<versão>-cli` montada no job, com o workspace em `/src` e o usuário do runner.
+
+| Input | Padrão | Uso |
+| --- | --- | --- |
+| `php-version` | `8.6` | tag da imagem oficial |
+| `extensions` | vazio | `docker-php-ext-install` |
+| `dockerfile` | vazio | linhas extras do Dockerfile (pacotes, `configure`, `ADD` de phar) |
+| `lint-paths` | vazio | diretórios verificados com `php -l` |
+| `commands` | vazio | bash dentro do container |
+| `working-directory` | `.` | diretório dos `commands` |
+| `timeout-minutes` | `20` | limite do job |
+| `runs-on` | self-hosted linux x64 | runner em JSON (precisa de Docker) |
+
+```yaml
+jobs:
+  api:
+    permissions:
+      contents: read
+    uses: JMAInformatica/.github/.github/workflows/ci-php.yml@v1
+    with:
+      extensions: pdo_mysql
+      lint-paths: api
+      commands: |
+        for f in api/*.test.php; do php "$f"; done
+```
+
+### CI e publicação sem teste duplicado
+
+Quando o repo publica imagem a cada push na `main`, o `ci.yml` roda em `pull_request` e `workflow_call`, e o `docker-publish.yml` chama `./.github/workflows/ci.yml` antes de versionar. O teste roda uma vez por push, com o mesmo Postgres do PR.
+
 ## Padrão de `.env`
 
 Cada projeto versiona um `.env.example` com todas as variáveis que o processo lê. O `.env` real fica no `.gitignore` e no `.dockerignore`. O compose aponta `env_file` para o `.env`. Segredo não entra na imagem e não entra em `build-args`.
@@ -509,4 +619,4 @@ Modelos em [`examples/env/`](examples/env/).
 
 ## O que roda neste repositório
 
-`.github/workflows/lint.yml` executa actionlint 1.7.12 (com checksum), shellcheck e `tests/version_test.sh` (tags, ProductVersion, reexecução e dois builds paralelos no mesmo dia). Os YAML de `examples/` são modelos para colar nos outros repositórios: não disparam daqui, mas o actionlint confere a sintaxe.
+`.github/workflows/lint.yml` executa actionlint 1.7.12 (com checksum), shellcheck e `tests/version_test.sh` (tags, ProductVersion, reexecução e dois builds paralelos no mesmo dia). `.github/workflows/selftest-ci.yml` chama `ci-dotnet.yml`, `ci-node.yml` (com e sem Postgres) e `ci-php.yml` contra as fixtures de `tests/fixtures/` no runner self-hosted. Os YAML de `examples/` são modelos para colar nos outros repositórios: não disparam daqui, mas o actionlint confere a sintaxe.

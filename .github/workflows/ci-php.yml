@@ -1,0 +1,117 @@
+# CI PHP reutilizável. O setup-php exige sudo no runner self-hosted, então o
+# PHP roda numa imagem php:<versão>-cli montada aqui, com o workspace montado
+# em /src e o usuário do runner (os arquivos criados não ficam como root).
+#
+# O job não declara permissions: herda as do chamador.
+#
+#   jobs:
+#     api:
+#       permissions:
+#         contents: read
+#       uses: JMAInformatica/.github/.github/workflows/ci-php.yml@v1
+#       with:
+#         extensions: pdo_mysql
+#         lint-paths: api
+#         commands: |
+#           for f in api/*.test.php; do php "$f"; done
+name: CI PHP
+
+on:
+  workflow_call:
+    inputs:
+      php-version:
+        description: Tag da imagem oficial php:<versão>-cli. Acompanhe a imagem de produção.
+        required: false
+        type: string
+        default: "8.6"
+      extensions:
+        description: Extensões para docker-php-ext-install, separadas por espaço.
+        required: false
+        type: string
+        default: ""
+      dockerfile:
+        description: >-
+          Linhas extras do Dockerfile (RUN, ADD...) aplicadas depois do FROM e
+          antes do docker-php-ext-install. Ex. pacotes de sistema e configure do gd.
+        required: false
+        type: string
+        default: ""
+      lint-paths:
+        description: Diretórios (relativos à raiz do repo, separados por espaço) verificados com php -l.
+        required: false
+        type: string
+        default: ""
+      commands:
+        description: Bash executado dentro do container, em /src/<working-directory>.
+        required: false
+        type: string
+        default: ""
+      working-directory:
+        description: Diretório dos commands, relativo à raiz do repo.
+        required: false
+        type: string
+        default: "."
+      timeout-minutes:
+        description: Limite do job.
+        required: false
+        type: number
+        default: 20
+      runs-on:
+        description: Runner em JSON. Padrão self-hosted linux x64 (precisa de Docker).
+        required: false
+        type: string
+        default: '["self-hosted", "linux", "x64"]'
+
+jobs:
+  php:
+    name: PHP
+    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Imagem PHP
+        env:
+          PHP_VERSION: ${{ inputs.php-version }}
+          EXTENSIONS: ${{ inputs.extensions }}
+          EXTRA_DOCKERFILE: ${{ inputs.dockerfile }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$PHP_VERSION" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]]; then
+            echo "php-version inválida: $PHP_VERSION" >&2
+            exit 1
+          fi
+          dockerfile="${RUNNER_TEMP}/ci-php.Dockerfile"
+          {
+            echo "FROM php:${PHP_VERSION}-cli"
+            printf '%s\n' "$EXTRA_DOCKERFILE"
+            if [[ -n "${EXTENSIONS//[[:space:]]/}" ]]; then
+              echo "RUN docker-php-ext-install ${EXTENSIONS}"
+            fi
+          } >"$dockerfile"
+          tag="ci-php:$(sha256sum "$dockerfile" | cut -c1-16)"
+          docker build -t "$tag" - <"$dockerfile"
+          echo "CI_PHP_IMAGE=${tag}" >>"$GITHUB_ENV"
+
+      - name: php -l
+        if: inputs.lint-paths != ''
+        env:
+          LINT_PATHS: ${{ inputs.lint-paths }}
+        run: |
+          set -euo pipefail
+          read -r -a paths <<<"$LINT_PATHS"
+          docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/src" -w /src "$CI_PHP_IMAGE" \
+            sh -c 'find "$@" -name "*.php" -print0 | xargs -0 -n1 php -l' sh "${paths[@]}"
+
+      - name: Comandos
+        if: inputs.commands != ''
+        env:
+          COMMANDS: ${{ inputs.commands }}
+          WORKDIR: ${{ inputs.working-directory }}
+        run: |
+          set -euo pipefail
+          docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/src" -w "/src/${WORKDIR}" \
+            "$CI_PHP_IMAGE" bash -euo pipefail -c "$COMMANDS"

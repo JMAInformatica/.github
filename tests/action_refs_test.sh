@@ -14,9 +14,13 @@ fail() {
 }
 
 files=(
+  .github/workflows/ci-dotnet.yml
+  .github/workflows/ci-node.yml
+  .github/workflows/ci-php.yml
   .github/workflows/docker-publish.yml
   .github/workflows/lint.yml
   .github/workflows/msi-release.yml
+  .github/workflows/selftest-ci.yml
   .github/workflows/version.yml
   .github/actions/version/action.yml
 )

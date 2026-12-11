@@ -1,0 +1,11 @@
+{
+  "name": "ci-node-fixture",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Fixture do autoteste do ci-node.yml",
+  "scripts": {
+    "lint": "node --check check-env.mjs",
+    "test": "node check-env.mjs",
+    "build": "node -e \"require('node:fs').mkdirSync('dist',{recursive:true})\""
+  }
+}
