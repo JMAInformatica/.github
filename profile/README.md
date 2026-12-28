@@ -90,6 +90,14 @@ A **JMA Informática** é focada no desenvolvimento de soluções de software co
 
 ---
 
+## 🔗 Portfólio & Contato
+
+* **Site oficial**: [jmainformatica.com](https://jmainformatica.com/)
+* **Portfólio**: [jmainformatica.com/portfolio.html](https://jmainformatica.com/portfolio.html)
+* **Comercial (WhatsApp)**: [+55 (41) 98492-7362](https://wa.me/5541984927362)
+
+---
+
 <p align="center">
   <sub>JMA Informática — Soluções digitais sólidas, modernas e orientadas a resultados.</sub>
 </p>
